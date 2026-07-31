@@ -2,6 +2,31 @@
 // not per commit. Full lifecycle per run: build image -> create a fresh Kind
 // cluster -> deploy distributed JMeter -> run the test -> capture logs ->
 // always tear the cluster down, pass or fail.
+
+// @NonCPS: runs outside Jenkins' CPS checkpointing entirely, which is the
+// documented safe way to use non-serializable Java APIs (regex Matcher here)
+// in a pipeline - the (0..<n).each{} vs for-loop crash earlier in this file
+// was exactly this class of problem, so isolating the regex work here avoids
+// hitting it again.
+@NonCPS
+def parseJMeterSummary(String logText) {
+    def summaryLines = logText.readLines().findAll { it.startsWith('summary =') }
+    if (summaryLines.isEmpty()) {
+        return null
+    }
+    def matcher = summaryLines.last() =~ /summary =\s+(\d+) in [\d:]+ =\s+([\d.]+)\/s Avg:\s+(\d+).*Err:\s+(\d+) \(([\d.]+)%\)/
+    if (!matcher.find()) {
+        return null
+    }
+    return [
+        total     : matcher.group(1),
+        throughput: matcher.group(2),
+        avgMs     : matcher.group(3),
+        errCount  : matcher.group(4),
+        errPct    : matcher.group(5)
+    ]
+}
+
 pipeline {
     agent any
 
@@ -94,6 +119,15 @@ pipeline {
                 sh "kubectl get all -n ${NAMESPACE} -o wide > logs/final-state.log 2>&1 || true"
                 sh "kubectl describe job/jmeter-master -n ${NAMESPACE} > logs/master-job-describe.log 2>&1 || true"
                 sh "kubectl logs job/jmeter-master -n ${NAMESPACE} > logs/master.log 2>&1 || true"
+
+                // High-level result visible right in the Jenkins build list,
+                // no plugin needed - parsed from JMeter's own cumulative
+                // "summary =" line, which already reports the error rate.
+                def summary = parseJMeterSummary(readFile('logs/master.log'))
+                currentBuild.description = summary
+                    ? "${summary.total} requests | ${summary.errCount} failed (${summary.errPct}%) | avg ${summary.avgMs}ms | ${summary.throughput} req/s"
+                    : 'JMeter summary not found - see logs/master.log'
+
                 // Plain for-loop, not (0..<n).each{} - Jenkins' pipeline engine
                 // (CPS) checkpoints state around every `sh` step, and a Groovy
                 // IntRange captured inside an .each{} closure isn't serializable
