@@ -371,7 +371,7 @@ Datasource referenced by name (`"InfluxDB-JMeter"`, matching the provisioned dat
 
 Verified provisioning picked it up cleanly: `docker restart grafana` then `docker logs grafana | grep -i dashboard` showed `"finished to provision dashboards"` with no parse/validation error for the new file (Grafana logs those explicitly when a dashboard JSON is malformed — none appeared).
 
-Not yet done: haven't logged into the Grafana UI to visually confirm the panels render correctly (that's the user's step — same reasoning as not touching Jenkins' admin login, account setup and credential entry aren't something to do on someone's behalf).
+User confirmed panels render correctly with real data in the Grafana UI, including the `application` template variable correctly filtering down to the `v1` release. Step 8 done.
 
 ### High-level result visible in Jenkins itself (no plugin)
 
