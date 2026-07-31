@@ -186,7 +186,7 @@ kubectl create namespace jmeter --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap jmeter-test-plan -n jmeter --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f k8s/base/jmeter-worker-service.yaml -n jmeter
 kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n jmeter
-kubectl wait --for=condition=Ready pod -l app=jmeter-worker -n jmeter --timeout=90s
+kubectl rollout status statefulset/jmeter-worker -n jmeter --timeout=90s
 kubectl apply -f k8s/base/jmeter-master-job.yaml -n jmeter
 kubectl wait --for=condition=Complete job/jmeter-master -n jmeter --timeout=120s
 ```
@@ -194,6 +194,8 @@ kubectl wait --for=condition=Complete job/jmeter-master -n jmeter --timeout=120s
 **Verified**: master log showed `Configuring remote engine: jmeter-worker-0.jmeter-worker` / `jmeter-worker-1.jmeter-worker`, both engines started and finished, combined summary `20 in 00:00:05 ... Err: 0 (0.00%)` — 10 requests from each worker against blazedemo.com, all successful. Confirms the master correctly drove both remote workers rather than just running locally.
 
 **Known gap, not yet solved**: the master Job's results `.jtl` lives in an `emptyDir` on the (now-completed) Job pod — `kubectl cp` needs a running container, so it can't be pulled out after the Job finishes. Fine for this step (log output was enough to verify the distributed run), but real results persistence (PVC, or push straight to InfluxDB) is Step 8's concern, not solved here.
+
+**Retroactive correction (found in Step 7)**: the `kubectl wait --for=condition=Ready pod -l app=jmeter-worker` command originally used above (now corrected to `kubectl rollout status` in the sequence above) has a real race — it snapshots the matching pod list at call time, and since a StatefulSet only creates pod-1 once pod-0 is Ready, it can return having only ever known about pod-0. It happened not to bite here because running each command as a separate manual step left enough natural delay for pod-1 to exist and become ready anyway. It bit immediately once the same sequence ran back-to-back in the Jenkins pipeline (see Step 7) — the master failed with `Unknown host: jmeter-worker-1.jmeter-worker` because the master Job was created before worker-1 was even up.
 
 ---
 
@@ -270,3 +272,20 @@ This happens during Jenkins' own lightweight fetch of the Jenkinsfile content (`
 Root cause: that cache repo's files were created by uid 1000 (the image's default `jenkins` user) during earlier runs of the *previous* container. The container now runs as root (`-u root`, for docker.sock access — logged above). Modern git refuses to operate on a repository owned by a different user than the one running the command (the "dubious ownership" protection) — but instead of surfacing its usual explicit error message here, it manifested as git behaving as if no `.git` existed at all in a perfectly valid repo. Confirmed by reproducing directly: `git config -f <path>/.git/config remote.origin.url` (reads the file explicitly) worked fine and showed correct content; the same command without `-f`, run with cwd set to that exact directory, failed with the exact same "not in a git directory" error.
 
 Fix: `git config --system --add safe.directory '*'` — added as a `RUN` step in `docker/jenkins/Dockerfile` (not applied ad hoc via `docker exec`, which would only patch the running container's writable layer and be silently lost on the next recreation) so it's baked into the image and survives rebuilds. Rebuilt the image, recreated the container against the same `jenkins_home` volume, confirmed the setting persisted (`docker exec jenkins git config --system --get-all safe.directory` → `*`).
+
+### Gotcha — `kubectl wait -l <selector>` races StatefulSet's sequential pod creation
+
+Next real run got through Checkout, image build, cluster creation, image load, and worker deployment cleanly, but the "Run load test" stage timed out: `error: timed out waiting for the condition on jobs/jmeter-master`.
+
+Diagnosed without logging into the Jenkins UI — build artifacts are archived to disk, readable straight from the container filesystem: `docker exec jenkins cat /var/jenkins_home/jobs/load-test/builds/<n>/archive/logs/master.log`. That showed:
+```
+Configuring remote engine: jmeter-worker-0.jmeter-worker
+Configuring remote engine: jmeter-worker-1.jmeter-worker
+Unknown host: jmeter-worker-1.jmeter-worker; nested exception is:
+	java.net.UnknownHostException: jmeter-worker-1.jmeter-worker
+```
+`final-state.log` showed both worker pods genuinely `2/2 Running` by the time the job failed — so this wasn't a real deployment problem, it was a **timing race**. `worker-1.log`'s own startup timestamp was within a second of the master's DNS lookup failure. Root cause: `kubectl wait --for=condition=Ready pod -l app=jmeter-worker` resolves the matching pod list once, at the moment it's invoked. A StatefulSet with default `OrderedReady` policy creates pod-1 only *after* pod-0 becomes Ready — so if the wait command runs before pod-1's object even exists yet, it can return successfully having only ever known about pod-0, and the pipeline races ahead to create the master Job before worker-1 exists or is DNS-resolvable via the headless Service.
+
+This is exactly why the equivalent manual command back in Step 5 didn't show the bug: running each `kubectl` command as a separate manual step left enough natural delay for pod-1 to exist regardless. Running the same sequence back-to-back inside a pipeline removed that accidental buffer.
+
+Fix: replace the pod-label wait with `kubectl rollout status statefulset/jmeter-worker -n jmeter --timeout=120s`, which correctly waits for the StatefulSet's full desired replica count (`spec.replicas` vs `status.readyReplicas`), not just whatever pod objects happen to exist at call time. Corrected in both `jenkins/Jenkinsfile` and the reference command sequence logged under Step 5 above.

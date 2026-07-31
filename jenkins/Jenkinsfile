@@ -52,7 +52,13 @@ pipeline {
                 sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
                 sh "kubectl apply -f k8s/base/jmeter-worker-service.yaml -n ${NAMESPACE}"
                 sh "kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n ${NAMESPACE}"
-                sh "kubectl wait --for=condition=Ready pod -l app=jmeter-worker -n ${NAMESPACE} --timeout=120s"
+                // `kubectl wait -l <selector>` snapshots the matching pod list at
+                // the moment it's called - since a StatefulSet creates pod-1 only
+                // after pod-0 is Ready, that wait can return having only ever
+                // known about pod-0, letting the next stage race ahead before
+                // pod-1 exists or is DNS-resolvable. `rollout status` correctly
+                // waits for the StatefulSet's full desired replica count.
+                sh "kubectl rollout status statefulset/jmeter-worker -n ${NAMESPACE} --timeout=120s"
             }
         }
 
