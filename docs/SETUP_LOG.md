@@ -100,3 +100,22 @@ jmeter -n -t jmeter/tests/basic-test-plan.jmx -l jmeter/results/basic-test-plan-
 Result: 10/10 requests succeeded (200 OK), 0 errors, avg 994ms. Verified the `.jtl` had real rows (not just a header) before treating the step as done. `.jtl` and run log stay untracked per `.gitignore` (`jmeter/results/*`) — only the `.jmx` source is committed.
 
 **Gotcha**: running `jmeter --version` from the repo root (rather than `-l`-directing a run) drops a stray `jmeter.log` in the current working directory. `.gitignore` had `*.jmeter.log` but not plain `jmeter.log` — added the latter pattern too.
+
+---
+
+## Step 4 — Dockerize JMeter
+
+Wrote `docker/jmeter/Dockerfile`: `eclipse-temurin:17-jre-jammy` base, downloads JMeter 5.6.3 directly from `archive.apache.org` (not COPYing the host install), so the image is reproducible on any machine — including future GKE nodes, not just this laptop. `.jmx` test plans and `.jtl` results are mounted as volumes at run time rather than baked into the image, so one image works for any test plan and later plugs into K8s ConfigMaps for the test file.
+
+Built and tagged locally:
+```bash
+docker build -t perf-automation/jmeter:5.6.3 -f docker/jmeter/Dockerfile docker/jmeter/
+```
+
+**Gotcha — Git Bash + `docker run` path mangling.** Running the container from Git Bash with a command like:
+```bash
+docker run --rm -v "$(pwd)/jmeter/tests:/jmeter/tests" ... jmeter -n -t /jmeter/tests/basic-test-plan.jmx ...
+```
+failed with `The file /jmeter/C:/Program Files/Git/jmeter/tests/basic-test-plan.jmx doesn't exist`. Cause: MSYS2 (which Git Bash is built on) auto-rewrites any argument that looks like an absolute POSIX path (`/jmeter/...`) into a Windows path *before* handing it to `docker`, even when that path is meant to be interpreted **inside the container**, not on the host. Two ways to avoid it: set `MSYS_NO_PATHCONV=1` for the command, or just run `docker run` from **PowerShell** instead (no path rewriting there). Used PowerShell going forward for any `docker run` invocation with in-container paths as arguments.
+
+Verified end to end: ran the containerized image against the committed `jmeter/tests/basic-test-plan.jmx` (mounted in) writing to `jmeter/results/docker-run-result.jtl` (mounted out). 10/10 requests succeeded, 0 errors — confirms the image can execute committed test plans identically to the local JMeter install.
