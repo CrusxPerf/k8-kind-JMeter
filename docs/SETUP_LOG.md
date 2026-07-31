@@ -212,3 +212,13 @@ Retrieved the initial admin password from the container log (`docker logs jenkin
 **Repo is private**: confirmed via unauthenticated GitHub API call (`curl https://api.github.com/repos/CrusxPerf/performance-automation-framework` → `404 Not Found`, which is what GitHub returns for private repos to unauthenticated requests, same as a nonexistent repo). This means Jenkins needs a credential just to clone it — a GitHub Personal Access Token (fine-grained, scoped to this repo only, Contents: Read-only), added as a Jenkins "Username with password" credential (password field = the PAT). Token generation and Jenkins credential entry are both user-driven steps (GitHub account action + Jenkins UI form) — not something to do on the user's behalf.
 
 Added `jenkins/Jenkinsfile` — minimal placeholder (`Checkout` + a verification `echo`) to prove the SCM connection and manual trigger work end to end before Step 7 replaces it with the real build → deploy → test → collect pipeline.
+
+### Job setup and troubleshooting
+
+Created a Pipeline job (`load-test`) with "Pipeline script from SCM" pointing at this repo, script path `jenkins/Jenkinsfile`, no Build Triggers checked. Hit two real issues getting the first build green:
+
+1. **`Invalid username or token. Password authentication is not supported for Git operations.`** — looked like a bad token at first, but the actual cause was the job's Git SCM **Credentials** dropdown defaulting to `- none -`, meaning Jenkins was attempting an unauthenticated clone of a private repo regardless of what credential existed. Fix: explicitly select the credential in the job's SCM config (it doesn't get auto-selected just because one exists), then Save.
+
+2. **`Unable to find jenkins/Jenkinsfile from git ...`** (after auth was fixed) — the `Jenkinsfile` commit existed locally but hadn't actually been pushed to GitHub yet, so Jenkins was cloning a remote that didn't have the file. Fix: push the commit. Reinforces the existing convention here (commit + push together) — a local-only commit is invisible to anything that clones from the remote, Jenkins included.
+
+**First successful build**: cloned via the `github-perf-automation` credential (fine-grained PAT, Contents: Read-only, scoped to just this repo), ran `Checkout` + `Verify` stages, `Finished: SUCCESS`. Confirms: Jenkins can pull this private repo on demand and run a pipeline defined in it, with zero automatic triggers.
