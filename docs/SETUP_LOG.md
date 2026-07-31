@@ -222,3 +222,38 @@ Created a Pipeline job (`load-test`) with "Pipeline script from SCM" pointing at
 2. **`Unable to find jenkins/Jenkinsfile from git ...`** (after auth was fixed) — the `Jenkinsfile` commit existed locally but hadn't actually been pushed to GitHub yet, so Jenkins was cloning a remote that didn't have the file. Fix: push the commit. Reinforces the existing convention here (commit + push together) — a local-only commit is invisible to anything that clones from the remote, Jenkins included.
 
 **First successful build**: cloned via the `github-perf-automation` credential (fine-grained PAT, Contents: Read-only, scoped to just this repo), ran `Checkout` + `Verify` stages, `Finished: SUCCESS`. Confirms: Jenkins can pull this private repo on demand and run a pipeline defined in it, with zero automatic triggers.
+
+---
+
+## Step 7 — Real pipeline: build → deploy → test → collect → teardown
+
+**Scope decision**: on the user's instruction, teardown is the *entire Kind cluster*, not just the JMeter pods, at the end of every run (success or failure) — the pipeline recreates it from scratch each time rather than leaving it running between tests.
+
+### Giving Jenkins the tools it needs
+
+The stock `jenkins/jenkins:lts` container had none of `docker`, `kubectl`, or `kind` installed, and no access to the host's Docker daemon — needed all three now that the pipeline actually builds images and manages the cluster, not just checks out a repo.
+
+Added `docker/jenkins/Dockerfile` — extends the official image with `docker-ce-cli`, `kubectl`, and `kind` binaries. Docker access is **Docker-outside-of-Docker**: mount the host's socket into the container and use the CLI against it, no nested Docker daemon.
+
+Rebuilt the running Jenkins container from this image, keeping the existing `jenkins_home` named volume (so the admin account, GitHub credential, and `load-test` job the user already configured through the UI didn't need to be redone):
+```powershell
+docker stop jenkins; docker rm jenkins
+docker run -d --name jenkins --network kind -p 8080:8080 -p 50000:50000 -v jenkins_home:/var/jenkins_home -v /var/run/docker.sock:/var/run/docker.sock -u root perf-automation/jenkins:lts
+```
+Ran as root (`-u root`) rather than fussing with matching the docker socket's group GID inside the container — acceptable for a single-user local dev setup, not something to carry into a real shared/production Jenkins. Verified all three CLIs work and the socket is actually reachable (not just that the binaries exist): `docker exec jenkins docker ps` correctly listed both the Jenkins container itself and the Kind node container running on the host.
+
+Deleted the Kind cluster that had been running since Step 5 — from here on the pipeline owns the cluster's full lifecycle, so there's no reason for one to just sit around outside of a pipeline run.
+
+### The reachability gotcha this setup was already anticipating
+
+`kind create cluster`, when run *from inside* the Jenkins container, writes a kubeconfig pointing at `127.0.0.1:<host-mapped-port>` by default — that's the **real host's** loopback address, not the Jenkins container's own. From inside Jenkins, `127.0.0.1` means Jenkins itself, so that kubeconfig is unreachable there even though `kind create cluster` ran successfully.
+
+This is exactly why Jenkins was put on the `kind` Docker network back in Step 6 (logged then as a forward-looking decision, now paid off): containers on that shared user-defined network can resolve each other by container name via Docker's embedded DNS. Fix: after creating the cluster, generate the **internal** kubeconfig instead (`kind get kubeconfig --name perf-automation --internal`), which addresses the node by its container name (`perf-automation-control-plane`) rather than `127.0.0.1`, and point `KUBECONFIG` at that file for the rest of the pipeline. `kind load docker-image` doesn't hit this problem — it talks to the Docker socket directly, not the Kubernetes API, so it's unaffected by which network Jenkins is on.
+
+### Pipeline structure (`jenkins/Jenkinsfile`)
+
+Stages: Checkout → Build JMeter image → Create Kind cluster (+ internal kubeconfig) → Load image into cluster → Deploy JMeter workers (namespace, ConfigMap from the committed `.jmx`, headless Service, StatefulSet, wait for Ready) → Run load test (apply the master Job, wait for Complete — no `|| true` here, so a real test failure/timeout correctly fails the build).
+
+`post { always { ... } }` is what satisfies "capture all events and exceptions, then tear down" regardless of where the pipeline stopped: collects `kubectl get all`, `kubectl describe job/jmeter-master`, `kubectl logs` from the master and both named workers, and `kubectl get events` (catches K8s-level failures like scheduling/crash issues, not just JMeter's own output) into `logs/*.log`, archives them as Jenkins build artifacts (so they survive after the cluster — and the pods' logs with it — are gone), then deletes the cluster unconditionally.
+
+**Known, intentional gap**: this captures JMeter's stdout (throughput/error-rate summary lines, exceptions) via `kubectl logs`, but not the raw `.jtl` results file — pulling that off a completed Job pod isn't reliable (`kubectl cp` needs a running container), and building a workaround (keep-alive sleep, PVC) isn't worth the fragility here. The real fix is Step 8: JMeter's InfluxDB backend listener pushes results directly over the network as the test runs, sidestepping file extraction from an ephemeral pod entirely. Deferred on purpose, not overlooked.

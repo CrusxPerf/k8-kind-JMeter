@@ -1,12 +1,22 @@
-// Placeholder pipeline for Step 6 - proves Jenkins can pull this repo and
-// run a manually-triggered build. Step 7 replaces the stages below with the
-// real build -> deploy -> test -> collect results pipeline.
+// Manually-triggered only (no triggers {} block) - load tests run on demand,
+// not per commit. Full lifecycle per run: build image -> create a fresh Kind
+// cluster -> deploy distributed JMeter -> run the test -> capture logs ->
+// always tear the cluster down, pass or fail.
 pipeline {
     agent any
 
-    // No triggers block on purpose - manual "Build Now" only, no polling,
-    // no webhook. Load tests run when a user decides to run one, not on
-    // every commit.
+    environment {
+        CLUSTER_NAME = 'perf-automation'
+        IMAGE_TAG    = 'perf-automation/jmeter:5.6.3'
+        NAMESPACE    = 'jmeter'
+        // kind create cluster runs from inside this Jenkins container, so its
+        // default kubeconfig (server: 127.0.0.1:<host-mapped-port>) points at
+        // the real host's loopback, not this container's - unreachable from
+        // here. Jenkins shares the "kind" Docker network with the cluster's
+        // node container, so use kind's internal kubeconfig instead, which
+        // addresses the node by container name over that shared network.
+        KUBECONFIG   = "${WORKSPACE}/kubeconfig-internal.yaml"
+    }
 
     stages {
         stage('Checkout') {
@@ -14,10 +24,70 @@ pipeline {
                 checkout scm
             }
         }
-        stage('Verify') {
+
+        stage('Build JMeter image') {
             steps {
-                echo 'Jenkins is connected to the repo and was triggered manually.'
+                sh "docker build -t ${IMAGE_TAG} -f docker/jmeter/Dockerfile docker/jmeter/"
             }
+        }
+
+        stage('Create Kind cluster') {
+            steps {
+                sh "kind delete cluster --name ${CLUSTER_NAME} || true"
+                sh "kind create cluster --name ${CLUSTER_NAME} --config k8s/kind-cluster-config.yaml"
+                sh "kind get kubeconfig --name ${CLUSTER_NAME} --internal > ${KUBECONFIG}"
+                sh "kubectl wait --for=condition=Ready node --all --timeout=90s"
+            }
+        }
+
+        stage('Load image into cluster') {
+            steps {
+                sh "kind load docker-image ${IMAGE_TAG} --name ${CLUSTER_NAME}"
+            }
+        }
+
+        stage('Deploy JMeter workers') {
+            steps {
+                sh "kubectl create namespace ${NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -"
+                sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
+                sh "kubectl apply -f k8s/base/jmeter-worker-service.yaml -n ${NAMESPACE}"
+                sh "kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n ${NAMESPACE}"
+                sh "kubectl wait --for=condition=Ready pod -l app=jmeter-worker -n ${NAMESPACE} --timeout=120s"
+            }
+        }
+
+        stage('Run load test') {
+            steps {
+                sh "kubectl apply -f k8s/base/jmeter-master-job.yaml -n ${NAMESPACE}"
+                // No `|| true` here - a load test failure/timeout should fail
+                // the build. post{always} below still runs regardless.
+                sh "kubectl wait --for=condition=Complete job/jmeter-master -n ${NAMESPACE} --timeout=180s"
+            }
+        }
+    }
+
+    post {
+        // Runs whether the pipeline succeeded, failed, or a stage above threw -
+        // this is what guarantees logs are captured and the cluster is torn
+        // down every time, not just on the happy path.
+        always {
+            script {
+                sh 'mkdir -p logs'
+                sh "kubectl get all -n ${NAMESPACE} -o wide > logs/final-state.log 2>&1 || true"
+                sh "kubectl describe job/jmeter-master -n ${NAMESPACE} > logs/master-job-describe.log 2>&1 || true"
+                sh "kubectl logs job/jmeter-master -n ${NAMESPACE} > logs/master.log 2>&1 || true"
+                sh "kubectl logs jmeter-worker-0 -n ${NAMESPACE} > logs/worker-0.log 2>&1 || true"
+                sh "kubectl logs jmeter-worker-1 -n ${NAMESPACE} > logs/worker-1.log 2>&1 || true"
+                sh "kubectl get events -n ${NAMESPACE} --sort-by=.lastTimestamp > logs/events.log 2>&1 || true"
+            }
+            archiveArtifacts artifacts: 'logs/*.log', allowEmptyArchive: true
+            sh "kind delete cluster --name ${CLUSTER_NAME} || true"
+        }
+        success {
+            echo 'Load test pipeline completed successfully - see archived logs for the run.'
+        }
+        failure {
+            echo 'Load test pipeline failed - see archived logs (logs/*.log) for details.'
         }
     }
 }
