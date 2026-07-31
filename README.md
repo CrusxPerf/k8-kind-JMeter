@@ -60,21 +60,6 @@ cd performance-automation-framework
 
 4. **Run it**: "Build with Parameters" → `WORKER_COUNT` (how many JMeter worker pods) and `RELEASE` (a label to tag results with, for comparing runs in Grafana) → Build. The pipeline builds the JMeter image, stands up a throwaway Kind cluster, runs a distributed load test, pushes results to InfluxDB, then tears the whole cluster down — every run, pass or fail.
 
-Full narrative of how this was built — every real error hit and how it got fixed — is in [`docs/SETUP_LOG.md`](docs/SETUP_LOG.md).
-
-## Roadmap
-
-- [x] Step 1 — Install core tools (Git, Java, Docker, gcloud, kubectl, JMeter)
-- [x] Step 2 — Repo skeleton + README (this commit)
-- [x] Step 3 — First JMeter test plan (.jmx), run from CLI
-- [x] Step 4 — Dockerize JMeter
-- [x] Step 5 — Local Kubernetes cluster, distributed JMeter (master/worker pods)
-- [x] Step 6 — Jenkins install, connect to this repo (manual trigger only — no webhook/polling; load tests run on demand, not per-commit)
-- [x] Step 7 — Jenkinsfile: build → deploy → test → collect results (parameterized worker count, full cluster teardown every run)
-- [x] Step 8 — Visualization: InfluxDB + Grafana dashboards
-- [ ] Step 9 — Full loop: git push triggers everything automatically
-- [ ] Step 10 — Stretch: point the same k8s manifests at real GKE (free-tier cluster)
-
 ## Local environment (Windows)
 
 | Tool | Purpose | Verify |
@@ -87,9 +72,3 @@ Full narrative of how this was built — every real error hit and how it got fix
 | Apache JMeter | load testing | `jmeter --version` |
 
 See `docs/SETUP_LOG.md` for the full install log, issues hit, and fixes.
-
-## Conventions
-
-- Every meaningful change is a git commit with a `type: description` message (`chore:`, `feat:`, `fix:`, `docs:`).
-- Secrets (GCP service account keys, `.env` files) are never committed — see `.gitignore`.
-- `jmeter/results/` is local scratch only; published results go through the Jenkins pipeline into `visualization/`.
