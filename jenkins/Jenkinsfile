@@ -94,7 +94,14 @@ pipeline {
                 sh "kubectl get all -n ${NAMESPACE} -o wide > logs/final-state.log 2>&1 || true"
                 sh "kubectl describe job/jmeter-master -n ${NAMESPACE} > logs/master-job-describe.log 2>&1 || true"
                 sh "kubectl logs job/jmeter-master -n ${NAMESPACE} > logs/master.log 2>&1 || true"
-                (0..<(params.WORKER_COUNT as Integer)).each { i ->
+                // Plain for-loop, not (0..<n).each{} - Jenkins' pipeline engine
+                // (CPS) checkpoints state around every `sh` step, and a Groovy
+                // IntRange captured inside an .each{} closure isn't serializable
+                // for that checkpoint (NotSerializableException: groovy.lang.
+                // IntRange), which crashed post{always} before it reached
+                // archiveArtifacts/kind delete - leaving the cluster running.
+                // A plain for-loop is CPS-transformed natively, no closure to serialize.
+                for (int i = 0; i < (params.WORKER_COUNT as Integer); i++) {
                     sh "kubectl logs jmeter-worker-${i} -n ${NAMESPACE} > logs/worker-${i}.log 2>&1 || true"
                 }
                 sh "kubectl get events -n ${NAMESPACE} --sort-by=.lastTimestamp > logs/events.log 2>&1 || true"
