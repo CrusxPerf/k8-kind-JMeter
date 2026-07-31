@@ -72,3 +72,7 @@ cd performance-automation-framework
 | Apache JMeter | load testing | `jmeter --version` |
 
 See `docs/SETUP_LOG.md` for the full install log, issues hit, and fixes.
+
+<img width="1565" height="807" alt="image" src="https://github.com/user-attachments/assets/8b760129-da64-451c-bf96-67c9c248a549" />
+<img width="1390" height="725" alt="image" src="https://github.com/user-attachments/assets/80a296c8-18a7-46a0-b3ce-ce4042ee41c2" />
+
