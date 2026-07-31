@@ -153,3 +153,44 @@ Node came up `NotReady` for the first ~30s while CNI (kindnet) and CoreDNS finis
 - `kubectl get pods -A` → all `kube-system` pods (`coredns` x2, `etcd`, `kindnet`, `kube-apiserver`, `kube-controller-manager`, `kube-proxy`, `kube-scheduler`) plus `local-path-storage` provisioner all `Running`
 
 Context `kind-perf-automation` is now the active `kubectl` context on this machine.
+
+### GUI for cluster/pod status — Freelens
+
+Wanted a graphical way to browse the cluster instead of only `kubectl`. "Lens" now splits three ways: **Mirantis.Lens** (original, now requires account sign-in, some features paid — no longer fully open source in practice), **OpenLens** (community rebuild of the pre-Mirantis codebase), and **Freelens** (newer, actively-maintained MIT-licensed fork built specifically in response to the Mirantis changes, no account needed). Went with **Freelens** to match the same open-source reasoning as the Kind-over-Minikube call.
+
+```powershell
+winget install --id Freelensapp.Freelens -e
+```
+Installed to `C:\Users\santo\AppData\Local\Programs\Freelens\Freelens.exe`. Reads kubeconfig automatically — the `kind-perf-automation` context showed up with no extra setup. Not logged as a pipeline dependency (unlike git/java/docker/gcloud/kubectl/jmeter/Kind) since it's a local dev convenience with no bearing on reproducibility.
+
+**Docker Desktop's own Kubernetes dashboard note**: it only has visibility into Docker Desktop's *built-in* Kubernetes (Settings → Kubernetes), not Kind clusters — Kind is a fully separate cluster that just happens to run its nodes as Docker containers. Docker Desktop's Containers tab shows the `perf-automation-control-plane` container, but only at the container level, not pod/deployment level.
+
+### Distributed JMeter (master/worker pods)
+
+Design: a headless Service + StatefulSet for workers (JMeter's remote-testing protocol needs to address each worker directly by host — a normal load-balanced Service would just round-robin to one worker instead of registering all of them), and a Job (not a Deployment) for the master, since a test run is a one-off task that should exit when done. Manifests in `k8s/base/`, wired with Kustomize (`kubectl apply -k`), matching the base/overlays layout the repo structure already anticipated for eventually targeting both local Kind and GKE from the same manifests.
+
+**Gotcha 1 — Kind nodes don't see host-built Docker images.** Kind nodes run their own isolated containerd, separate from the host Docker Engine's image cache. A `docker build` on the host is invisible to the cluster until explicitly loaded in:
+```powershell
+kind load docker-image perf-automation/jmeter:5.6.3 --name perf-automation
+```
+Otherwise pods sit in `ImagePullBackOff` — there's no registry to pull from either, since it's a purely local tag.
+
+**Gotcha 2 — kubectl's embedded Kustomize blocks file references outside the kustomization root.** Originally tried a `configMapGenerator` in `k8s/base/kustomization.yaml` pointing at `../../jmeter/tests/basic-test-plan.jmx` (to avoid duplicating the test plan content into a hand-written ConfigMap). `kubectl kustomize` refused: `security; file '...' is not in or below 'k8s\base'`. The `--load-restrictor` override that used to exist for the standalone `kustomize` CLI isn't available through `kubectl`'s embedded version. Fix: generate the ConfigMap directly from the committed file as a separate `kubectl create configmap --from-file=...` step (documented in a comment in `kustomization.yaml`) rather than through the generator — still a single source of truth, just applied outside the kustomization.
+
+**Gotcha 3 — JMeter 5.x's RMI link is SSL-secured by default and needs a keystore we don't have.** `jmeter-server` failed immediately: `java.rmi.server.ExportException: ... FileNotFoundException: rmi_keystore.jks`. Fix: `-Jserver.rmi.ssl.disable=true` on **both** worker and master (the master also exports an RMI object for the result-callback link, so it hits the same keystore requirement without the flag). Also caught mid-build: `server.rmi.*` are JMeter's own properties (`-J` prefix), not JVM system properties (`-D`) — only `java.rmi.server.hostname` (the actual `java.rmi` package setting, needed so each worker advertises its real pod IP rather than a default the master can't reach) is a genuine `-D` system property.
+
+Deploy sequence used (documented here since it's not yet wired into a script/pipeline — that's Step 6/7's job):
+```powershell
+kind load docker-image perf-automation/jmeter:5.6.3 --name perf-automation
+kubectl create namespace jmeter --dry-run=client -o yaml | kubectl apply -f -
+kubectl create configmap jmeter-test-plan -n jmeter --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/base/jmeter-worker-service.yaml -n jmeter
+kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n jmeter
+kubectl wait --for=condition=Ready pod -l app=jmeter-worker -n jmeter --timeout=90s
+kubectl apply -f k8s/base/jmeter-master-job.yaml -n jmeter
+kubectl wait --for=condition=Complete job/jmeter-master -n jmeter --timeout=120s
+```
+
+**Verified**: master log showed `Configuring remote engine: jmeter-worker-0.jmeter-worker` / `jmeter-worker-1.jmeter-worker`, both engines started and finished, combined summary `20 in 00:00:05 ... Err: 0 (0.00%)` — 10 requests from each worker against blazedemo.com, all successful. Confirms the master correctly drove both remote workers rather than just running locally.
+
+**Known gap, not yet solved**: the master Job's results `.jtl` lives in an `emptyDir` on the (now-completed) Job pod — `kubectl cp` needs a running container, so it can't be pulled out after the Job finishes. Fine for this step (log output was enough to verify the distributed run), but real results persistence (PVC, or push straight to InfluxDB) is Step 8's concern, not solved here.

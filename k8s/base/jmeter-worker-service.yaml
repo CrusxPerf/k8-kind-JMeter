@@ -1,0 +1,19 @@
+# Headless service so each worker gets a stable, individually-addressable
+# DNS name (jmeter-worker-0.jmeter-worker, jmeter-worker-1.jmeter-worker, ...).
+# JMeter's remote-testing protocol (RMI) needs to connect to each worker
+# directly - a normal load-balanced Service would just round-robin to one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: jmeter-worker
+  labels:
+    app: jmeter-worker
+spec:
+  clusterIP: None
+  selector:
+    app: jmeter-worker
+  ports:
+    - name: rmi-registry
+      port: 1099
+    - name: rmi-local
+      port: 50000

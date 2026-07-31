@@ -1,0 +1,41 @@
+# Runs the test plan once against the worker pods (-R) and exits - a Job,
+# not a long-running Deployment, since a test run is a one-off task.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: jmeter-master
+  labels:
+    app: jmeter-master
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: jmeter-master
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: jmeter-master
+          image: perf-automation/jmeter:5.6.3
+          imagePullPolicy: IfNotPresent
+          command: ["jmeter"]
+          args:
+            - "-n"
+            - "-t"
+            - "/jmeter/tests/basic-test-plan.jmx"
+            - "-l"
+            - "/jmeter/results/k8s-distributed-result.jtl"
+            - "-R"
+            - "jmeter-worker-0.jmeter-worker,jmeter-worker-1.jmeter-worker"
+            - "-Jserver.rmi.ssl.disable=true"
+          volumeMounts:
+            - name: test-plan
+              mountPath: /jmeter/tests
+            - name: results
+              mountPath: /jmeter/results
+      volumes:
+        - name: test-plan
+          configMap:
+            name: jmeter-test-plan
+        - name: results
+          emptyDir: {}

@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: jmeter
+
+resources:
+  - namespace.yaml
+  - jmeter-worker-service.yaml
+  - jmeter-worker-statefulset.yaml
+  - jmeter-master-job.yaml
+
+# NOTE: the jmeter-master-job.yaml references a "jmeter-test-plan" ConfigMap
+# that is NOT generated here. kubectl's embedded kustomize refuses to
+# reference files outside the kustomization root (k8s/base) for security,
+# and the .jmx lives in jmeter/tests/ at the repo root - copying it into
+# k8s/base would duplicate the source of truth. Instead, create it directly
+# from the committed file before applying this kustomization:
+#
+#   kubectl create namespace jmeter --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl create configmap jmeter-test-plan -n jmeter \
+#     --from-file=jmeter/tests/basic-test-plan.jmx \
+#     --dry-run=client -o yaml | kubectl apply -f -

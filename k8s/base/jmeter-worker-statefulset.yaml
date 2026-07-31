@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jmeter-worker
+  labels:
+    app: jmeter-worker
+spec:
+  serviceName: jmeter-worker
+  replicas: 2
+  selector:
+    matchLabels:
+      app: jmeter-worker
+  template:
+    metadata:
+      labels:
+        app: jmeter-worker
+    spec:
+      containers:
+        - name: jmeter-worker
+          image: perf-automation/jmeter:5.6.3
+          imagePullPolicy: IfNotPresent
+          # java.rmi.server.hostname must be set to the pod's own routable IP,
+          # otherwise the RMI stub the worker advertises can default to an
+          # address the master can't reach back on. Needs a shell to expand
+          # $(hostname -i), so command overrides the image ENTRYPOINT via sh -c.
+          # server.rmi.* are JMeter's own properties (-J), not JVM system
+          # properties - server.rmi.ssl.disable=true avoids JMeter 5.x's
+          # default SSL-secured RMI, which otherwise requires a keystore file
+          # (rmi_keystore.jks) we don't generate/ship.
+          command: ["/bin/sh", "-c"]
+          args:
+            - "jmeter-server -Jserver.rmi.localport=50000 -Jserver.rmi.ssl.disable=true -Djava.rmi.server.hostname=$(hostname -i)"
+          ports:
+            - name: rmi-registry
+              containerPort: 1099
+            - name: rmi-local
+              containerPort: 50000
+          readinessProbe:
+            tcpSocket:
+              port: 1099
+            initialDelaySeconds: 5
+            periodSeconds: 3
