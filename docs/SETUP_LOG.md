@@ -84,3 +84,19 @@ Revisited the two items left pending above.
 3. **JMeter PATH entry is correct, but doesn't apply mid-session.** `C:\tools\apache-jmeter-5.6.3\bin` (containing `jmeter.bat`) is correctly present in the Windows **User** PATH (confirmed via `[Environment]::GetEnvironmentVariable("Path","User")`). The binary itself works fine (`jmeter --version` → 5.6.3, confirmed via full path). But bare `jmeter` did not resolve inside the active Claude Code session even after the user closed and reopened their terminal — because the Bash/PowerShell tool processes used by that session are long-lived and cache the PATH from when *that session* started, not the terminal window. **Fix requires starting a genuinely new Claude Code session** (not just a new terminal window) for `jmeter` to resolve bare within tool calls. Workaround used in the meantime: call the full path `C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat`.
 
 **Status: all six core tools now verified clean** — git 2.55.0, java 24.0.2, docker 29.6.2, gcloud 578.0.0, kubectl v1.36.1 (client), jmeter 5.6.3. Step 1 fully closed out.
+
+---
+
+## Step 3 — First JMeter test plan
+
+Hand-authored `jmeter/tests/basic-test-plan.jmx` (not built via the JMeter GUI) — a Thread Group (5 users, 5s ramp-up, 2 loops = 10 requests) issuing a `GET /` against **blazedemo.com**, with an HTTP Request Defaults config element, a custom User-Agent header, a Response Assertion on HTTP 200, and a Summary Report listener.
+
+**Target choice**: blazedemo.com — a demo site BlazeMeter built and hosts specifically for people to practice load-testing tools against. Deliberately avoided pointing a "basic" test at an arbitrary public site; kept the load light (10 requests total) regardless, since it's still a shared resource.
+
+Ran from CLI in non-GUI mode:
+```bash
+jmeter -n -t jmeter/tests/basic-test-plan.jmx -l jmeter/results/basic-test-plan-result.jtl -j jmeter/results/basic-test-plan-run.log
+```
+Result: 10/10 requests succeeded (200 OK), 0 errors, avg 994ms. Verified the `.jtl` had real rows (not just a header) before treating the step as done. `.jtl` and run log stay untracked per `.gitignore` (`jmeter/results/*`) — only the `.jmx` source is committed.
+
+**Gotcha**: running `jmeter --version` from the repo root (rather than `-l`-directing a run) drops a stray `jmeter.log` in the current working directory. `.gitignore` had `*.jmeter.log` but not plain `jmeter.log` — added the latter pattern too.

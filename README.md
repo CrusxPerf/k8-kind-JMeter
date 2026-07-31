@@ -32,7 +32,7 @@ performance-automation-framework/
 
 - [x] Step 1 — Install core tools (Git, Java, Docker, gcloud, kubectl, JMeter)
 - [x] Step 2 — Repo skeleton + README (this commit)
-- [ ] Step 3 — First JMeter test plan (.jmx), run from CLI
+- [x] Step 3 — First JMeter test plan (.jmx), run from CLI
 - [ ] Step 4 — Dockerize JMeter
 - [ ] Step 5 — Local Kubernetes cluster, distributed JMeter (master/worker pods)
 - [ ] Step 6 — Jenkins install, connect to this repo via webhook
