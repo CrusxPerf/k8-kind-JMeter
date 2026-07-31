@@ -36,7 +36,7 @@ performance-automation-framework/
 - [x] Step 4 — Dockerize JMeter
 - [x] Step 5 — Local Kubernetes cluster, distributed JMeter (master/worker pods)
 - [x] Step 6 — Jenkins install, connect to this repo (manual trigger only — no webhook/polling; load tests run on demand, not per-commit)
-- [ ] Step 7 — Jenkinsfile: build → deploy → test → collect results
+- [x] Step 7 — Jenkinsfile: build → deploy → test → collect results (parameterized worker count, full cluster teardown every run)
 - [ ] Step 8 — Visualization: InfluxDB + Grafana dashboards
 - [ ] Step 9 — Full loop: git push triggers everything automatically
 - [ ] Step 10 — Stretch: point the same k8s manifests at real GKE (free-tier cluster)

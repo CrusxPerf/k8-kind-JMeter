@@ -309,3 +309,9 @@ Cause: the `post{always}` log-collection loop used `(0..<(params.WORKER_COUNT as
 Fix: a plain `for (int i = 0; i < n; i++) { sh "..." }` instead of `(0..<n).each { }`. Jenkins' CPS transform handles ordinary `for` loops natively, with no closure/range object needing to survive the checkpoint. The `Run load test` stage's similar-looking `(0..<n).collect { ... }.join(',')` was never affected by this, for a specific reason: it builds a plain `String` and only calls `sh` *after* the collect/join finishes, so no Range object is alive at the moment `sh` triggers a checkpoint — the closure-with-embedded-`sh` pattern is what's unsafe here, not ranges/closures in general.
 
 **Lesson for any future loop-over-`sh` in this Jenkinsfile**: use a `for` loop, not `.each {}`, whenever the closure body itself calls `sh`.
+
+### Step 7 verified end to end
+
+Build #13, `WORKER_COUNT=1` (default): `Finished: SUCCESS`. Every stage ran clean — Checkout, Build JMeter image, Create Kind cluster, Load image into cluster, Deploy JMeter workers (scaled to 1, `rollout status` confirmed), Run load test (`job.batch/jmeter-master condition met`), log collection + `archiveArtifacts`, then `kind delete cluster` succeeded. Archived `master.log` confirmed the actual test ran correctly: `Configuring remote engine: jmeter-worker-0.jmeter-worker` → `10 in 00:00:05 ... Err: 0 (0.00%)`. Cluster confirmed gone afterward (`docker ps` shows no `perf-automation-control-plane`).
+
+Step 7 is done: a single manually-triggered Jenkins build now builds the image, stands up a fresh Kind cluster, runs a distributed JMeter load test at a chosen worker count, captures logs/events as build artifacts, and tears the whole cluster down again — pass or fail.
