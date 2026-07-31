@@ -1,5 +1,13 @@
 # Runs the test plan once against the worker pods (-R) and exits - a Job,
 # not a long-running Deployment, since a test run is a one-off task.
+#
+# The __REMOTE_HOSTS__ placeholder below must list every worker hostname
+# (e.g. "jmeter-worker-0.jmeter-worker,jmeter-worker-1.jmeter-worker" for 2
+# workers) - it can't just be a count, JMeter's -R flag needs each remote
+# engine addressed explicitly. The Jenkins pipeline substitutes this based
+# on the WORKER_COUNT build parameter before applying. For a standalone
+# `kubectl apply` outside Jenkins, substitute it yourself first, e.g.:
+#   sed 's/__REMOTE_HOSTS__/jmeter-worker-0.jmeter-worker/' k8s/base/jmeter-master-job.yaml | kubectl apply -n jmeter -f -
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -26,7 +34,7 @@ spec:
             - "-l"
             - "/jmeter/results/k8s-distributed-result.jtl"
             - "-R"
-            - "jmeter-worker-0.jmeter-worker,jmeter-worker-1.jmeter-worker"
+            - "__REMOTE_HOSTS__"
             - "-Jserver.rmi.ssl.disable=true"
           volumeMounts:
             - name: test-plan

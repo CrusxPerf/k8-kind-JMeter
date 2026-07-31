@@ -5,6 +5,10 @@
 pipeline {
     agent any
 
+    parameters {
+        string(name: 'WORKER_COUNT', defaultValue: '1', description: 'Number of JMeter worker pods to run the load test against')
+    }
+
     environment {
         CLUSTER_NAME = 'perf-automation'
         IMAGE_TAG    = 'perf-automation/jmeter:5.6.3'
@@ -52,19 +56,27 @@ pipeline {
                 sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
                 sh "kubectl apply -f k8s/base/jmeter-worker-service.yaml -n ${NAMESPACE}"
                 sh "kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n ${NAMESPACE}"
+                sh "kubectl scale statefulset/jmeter-worker -n ${NAMESPACE} --replicas=${params.WORKER_COUNT}"
                 // `kubectl wait -l <selector>` snapshots the matching pod list at
-                // the moment it's called - since a StatefulSet creates pod-1 only
-                // after pod-0 is Ready, that wait can return having only ever
-                // known about pod-0, letting the next stage race ahead before
-                // pod-1 exists or is DNS-resolvable. `rollout status` correctly
-                // waits for the StatefulSet's full desired replica count.
-                sh "kubectl rollout status statefulset/jmeter-worker -n ${NAMESPACE} --timeout=120s"
+                // the moment it's called - since a StatefulSet creates each pod
+                // only after the previous one is Ready, that wait can return
+                // having only ever seen pod-0, letting the next stage race ahead
+                // before the rest exist or are DNS-resolvable. `rollout status`
+                // correctly waits for the StatefulSet's full desired replica count.
+                sh "kubectl rollout status statefulset/jmeter-worker -n ${NAMESPACE} --timeout=180s"
             }
         }
 
         stage('Run load test') {
             steps {
-                sh "kubectl apply -f k8s/base/jmeter-master-job.yaml -n ${NAMESPACE}"
+                script {
+                    // -R needs every remote engine's hostname explicitly, not
+                    // just a count: jmeter-worker-0.jmeter-worker,jmeter-worker-1.jmeter-worker, ...
+                    def workerHosts = (0..<(params.WORKER_COUNT as Integer))
+                        .collect { "jmeter-worker-${it}.jmeter-worker" }
+                        .join(',')
+                    sh "sed 's/__REMOTE_HOSTS__/${workerHosts}/' k8s/base/jmeter-master-job.yaml | kubectl apply -n ${NAMESPACE} -f -"
+                }
                 // No `|| true` here - a load test failure/timeout should fail
                 // the build. post{always} below still runs regardless.
                 sh "kubectl wait --for=condition=Complete job/jmeter-master -n ${NAMESPACE} --timeout=180s"
@@ -82,8 +94,9 @@ pipeline {
                 sh "kubectl get all -n ${NAMESPACE} -o wide > logs/final-state.log 2>&1 || true"
                 sh "kubectl describe job/jmeter-master -n ${NAMESPACE} > logs/master-job-describe.log 2>&1 || true"
                 sh "kubectl logs job/jmeter-master -n ${NAMESPACE} > logs/master.log 2>&1 || true"
-                sh "kubectl logs jmeter-worker-0 -n ${NAMESPACE} > logs/worker-0.log 2>&1 || true"
-                sh "kubectl logs jmeter-worker-1 -n ${NAMESPACE} > logs/worker-1.log 2>&1 || true"
+                (0..<(params.WORKER_COUNT as Integer)).each { i ->
+                    sh "kubectl logs jmeter-worker-${i} -n ${NAMESPACE} > logs/worker-${i}.log 2>&1 || true"
+                }
                 sh "kubectl get events -n ${NAMESPACE} --sort-by=.lastTimestamp > logs/events.log 2>&1 || true"
             }
             archiveArtifacts artifacts: 'logs/*.log', allowEmptyArchive: true

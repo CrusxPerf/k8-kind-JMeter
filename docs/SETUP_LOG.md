@@ -187,7 +187,7 @@ kubectl create configmap jmeter-test-plan -n jmeter --from-file=jmeter/tests/bas
 kubectl apply -f k8s/base/jmeter-worker-service.yaml -n jmeter
 kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n jmeter
 kubectl rollout status statefulset/jmeter-worker -n jmeter --timeout=90s
-kubectl apply -f k8s/base/jmeter-master-job.yaml -n jmeter
+sed 's/__REMOTE_HOSTS__/jmeter-worker-0.jmeter-worker/' k8s/base/jmeter-master-job.yaml | kubectl apply -n jmeter -f -
 kubectl wait --for=condition=Complete job/jmeter-master -n jmeter --timeout=120s
 ```
 
@@ -289,3 +289,13 @@ Unknown host: jmeter-worker-1.jmeter-worker; nested exception is:
 This is exactly why the equivalent manual command back in Step 5 didn't show the bug: running each `kubectl` command as a separate manual step left enough natural delay for pod-1 to exist regardless. Running the same sequence back-to-back inside a pipeline removed that accidental buffer.
 
 Fix: replace the pod-label wait with `kubectl rollout status statefulset/jmeter-worker -n jmeter --timeout=120s`, which correctly waits for the StatefulSet's full desired replica count (`spec.replicas` vs `status.readyReplicas`), not just whatever pod objects happen to exist at call time. Corrected in both `jenkins/Jenkinsfile` and the reference command sequence logged under Step 5 above.
+
+### `WORKER_COUNT` build parameter
+
+Added a `parameters { string(name: 'WORKER_COUNT', defaultValue: '1', ...) }` to the Jenkinsfile so the number of JMeter worker pods is chosen per run instead of being fixed in the manifest, defaulting to 1.
+
+Two places needed to change based on this, not just the replica count:
+- `kubectl scale statefulset/jmeter-worker -n jmeter --replicas=${params.WORKER_COUNT}` after applying the StatefulSet (whose committed YAML now defaults to `replicas: 1`, since that's the new baseline for a plain `kubectl apply` outside Jenkins).
+- The master Job's `-R` flag needs every remote engine's hostname listed explicitly (`jmeter-worker-0.jmeter-worker,jmeter-worker-1.jmeter-worker,...`), not just a count. `k8s/base/jmeter-master-job.yaml` now has a `__REMOTE_HOSTS__` placeholder there instead of a hardcoded list; the pipeline builds the actual comma-separated list in Groovy from `WORKER_COUNT` and substitutes it with `sed` before `kubectl apply`. A standalone `kubectl apply -f k8s/base/jmeter-master-job.yaml` would now fail (literal `__REMOTE_HOSTS__` isn't a valid hostname) — the file's header comment documents the `sed` substitution needed for a manual run.
+
+The `post{always}` log collection loop was also switched from two hardcoded `kubectl logs jmeter-worker-0` / `jmeter-worker-1` calls to a Groovy loop over `0..<WORKER_COUNT`, so log capture always matches however many workers actually ran.

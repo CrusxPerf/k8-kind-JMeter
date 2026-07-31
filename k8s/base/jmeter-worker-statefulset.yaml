@@ -6,7 +6,9 @@ metadata:
     app: jmeter-worker
 spec:
   serviceName: jmeter-worker
-  replicas: 2
+  # Default for a standalone `kubectl apply`. The Jenkins pipeline overrides
+  # this via `kubectl scale` based on the WORKER_COUNT build parameter.
+  replicas: 1
   selector:
     matchLabels:
       app: jmeter-worker
