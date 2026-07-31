@@ -3,6 +3,7 @@ jmeter/results/*
 !jmeter/results/.gitkeep
 *.jtl
 *.jmeter.log
+jmeter.log
 
 # Java
 *.class

@@ -70,3 +70,17 @@ jmeter --version
 ## Step 2 — Repo skeleton
 
 Created folder structure and `.gitignore`. See root `README.md` for the layout and roadmap.
+
+---
+
+## Step 1 follow-up — full six-tool verification (2026-07-31)
+
+Revisited the two items left pending above.
+
+1. **gcloud Python issue resolved itself.** `gcloud --version` now runs clean (Google Cloud SDK 578.0.0, includes bundled `kubectl 1.35.3`). Turns out gcloud ships/uses its own bundled Python interpreter, so it never actually needed the system `python` command to be fixed. No action taken beyond re-testing.
+
+2. **System `python` Store-alias stub — fixed.** Root cause matched the original note: Windows "App execution aliases" was intercepting `python`/`python3` and redirecting to a Microsoft Store install stub instead of the real interpreter, even after Python 3.12 was installed and added to PATH. Fix: Windows Search → "Manage app execution aliases" → turned off **App Installer (python.exe)** and **App Installer (python3.exe)**. `python --version` now correctly resolves (reports 3.13.7 — a newer install than the 3.12 originally added to PATH; not investigated further since it works).
+
+3. **JMeter PATH entry is correct, but doesn't apply mid-session.** `C:\tools\apache-jmeter-5.6.3\bin` (containing `jmeter.bat`) is correctly present in the Windows **User** PATH (confirmed via `[Environment]::GetEnvironmentVariable("Path","User")`). The binary itself works fine (`jmeter --version` → 5.6.3, confirmed via full path). But bare `jmeter` did not resolve inside the active Claude Code session even after the user closed and reopened their terminal — because the Bash/PowerShell tool processes used by that session are long-lived and cache the PATH from when *that session* started, not the terminal window. **Fix requires starting a genuinely new Claude Code session** (not just a new terminal window) for `jmeter` to resolve bare within tool calls. Workaround used in the meantime: call the full path `C:\tools\apache-jmeter-5.6.3\bin\jmeter.bat`.
+
+**Status: all six core tools now verified clean** — git 2.55.0, java 24.0.2, docker 29.6.2, gcloud 578.0.0, kubectl v1.36.1 (client), jmeter 5.6.3. Step 1 fully closed out.

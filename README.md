@@ -31,7 +31,7 @@ performance-automation-framework/
 ## Roadmap
 
 - [x] Step 1 — Install core tools (Git, Java, Docker, gcloud, kubectl, JMeter)
-- [ ] Step 2 — Repo skeleton + README (this commit)
+- [x] Step 2 — Repo skeleton + README (this commit)
 - [ ] Step 3 — First JMeter test plan (.jmx), run from CLI
 - [ ] Step 4 — Dockerize JMeter
 - [ ] Step 5 — Local Kubernetes cluster, distributed JMeter (master/worker pods)
