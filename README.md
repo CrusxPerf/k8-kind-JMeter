@@ -15,18 +15,52 @@ GitHub repo → Jenkins (CI) → Docker build → Kubernetes (distributed JMeter
 ```
 performance-automation-framework/
 ├── jmeter/
-│   ├── tests/       → .jmx test plans
-│   └── results/     → local run output (git-ignored)
-├── docker/jmeter/   → Dockerfile for the JMeter image
+│   ├── tests/                  → .jmx test plans (Backend Listener wired to InfluxDB)
+│   └── results/                → local run output (git-ignored)
+├── docker/
+│   ├── jmeter/Dockerfile       → JMeter image (built fresh by the pipeline each run)
+│   └── jenkins/Dockerfile      → Jenkins + docker/kubectl/kind CLIs
 ├── k8s/
-│   ├── base/        → core kubectl manifests
-│   └── overlays/    → environment-specific tweaks (local vs GKE)
-├── jenkins/         → Jenkinsfile
-├── visualization/grafana/ → dashboard JSON, provisioning configs
-├── scripts/         → helper shell scripts
+│   ├── kind-cluster-config.yaml → local Kind cluster topology
+│   └── base/                   → namespace, worker StatefulSet + Service, master Job,
+│                                  InfluxDB ExternalName bridge
+├── jenkins/Jenkinsfile         → the whole pipeline: build → deploy → test → collect → teardown
+├── visualization/
+│   ├── docker-compose.yml      → persistent InfluxDB + Grafana
+│   └── grafana/provisioning/   → auto-wired datasource + dashboard JSON
 └── docs/
-    └── SETUP_LOG.md → chronological setup notes and issues hit
+    └── SETUP_LOG.md            → full chronological log: every install, decision, and bug hit
 ```
+
+## Getting started (clone and run it yourself)
+
+**Prerequisites**: Docker Desktop, `kubectl`, [Kind](https://kind.sigs.k8s.io/), `git`. All manifests/images are built by the pipeline itself — nothing else to install locally.
+
+```bash
+git clone https://github.com/CrusxPerf/performance-automation-framework.git
+cd performance-automation-framework
+```
+
+1. **Start Jenkins** (persistent, own image with docker/kubectl/kind baked in):
+   ```bash
+   docker build -t perf-automation/jenkins:lts -f docker/jenkins/Dockerfile docker/jenkins/
+   docker run -d --name jenkins --network kind -p 8080:8080 -p 50000:50000 \
+     -v jenkins_home:/var/jenkins_home -v /var/run/docker.sock:/var/run/docker.sock \
+     -u root perf-automation/jenkins:lts
+   ```
+   Open `http://localhost:8080`, complete the setup wizard (password is in `docker logs jenkins`).
+
+2. **Start InfluxDB + Grafana** (persistent, survive every pipeline run):
+   ```bash
+   cd visualization && docker compose up -d && cd ..
+   ```
+   Grafana at `http://localhost:3000` (default login `admin`/`admin`, prompts a password change) — datasource and the `JMeter Load Test Overview` dashboard are auto-provisioned.
+
+3. **Create the Jenkins job**: New Item → Pipeline → "Pipeline script from SCM" → Git → this repo's URL → Script Path `jenkins/Jenkinsfile`. If your fork/clone is private, add a GitHub credential first (Manage Jenkins → Credentials).
+
+4. **Run it**: "Build with Parameters" → `WORKER_COUNT` (how many JMeter worker pods) and `RELEASE` (a label to tag results with, for comparing runs in Grafana) → Build. The pipeline builds the JMeter image, stands up a throwaway Kind cluster, runs a distributed load test, pushes results to InfluxDB, then tears the whole cluster down — every run, pass or fail.
+
+Full narrative of how this was built — every real error hit and how it got fixed — is in [`docs/SETUP_LOG.md`](docs/SETUP_LOG.md).
 
 ## Roadmap
 

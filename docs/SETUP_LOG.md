@@ -136,7 +136,7 @@ winget install --id Kubernetes.kind -e
 
 **Gotcha (same pattern as JMeter in Step 1)**: winget reported "Path environment variable modified; restart your shell to use the new value." The active Claude Code session's shell processes don't pick this up mid-session — `kind` doesn't resolve bare until a genuinely new session/terminal is started. Verified the install worked in the meantime via the full path:
 ```
-C:\Users\santo\AppData\Local\Microsoft\WinGet\Packages\Kubernetes.kind_Microsoft.Winget.Source_8wekyb3d8bbwe\kind.exe --version
+C:\Users\<username>\AppData\Local\Microsoft\WinGet\Packages\Kubernetes.kind_Microsoft.Winget.Source_8wekyb3d8bbwe\kind.exe --version
 ```
 → `kind version 0.32.0`. Confirmed working; bare `kind` will resolve normally once a fresh terminal/session is opened.
 
@@ -161,7 +161,7 @@ Wanted a graphical way to browse the cluster instead of only `kubectl`. "Lens" n
 ```powershell
 winget install --id Freelensapp.Freelens -e
 ```
-Installed to `C:\Users\santo\AppData\Local\Programs\Freelens\Freelens.exe`. Reads kubeconfig automatically — the `kind-perf-automation` context showed up with no extra setup. Not logged as a pipeline dependency (unlike git/java/docker/gcloud/kubectl/jmeter/Kind) since it's a local dev convenience with no bearing on reproducibility.
+Installed to `C:\Users\<username>\AppData\Local\Programs\Freelens\Freelens.exe`. Reads kubeconfig automatically — the `kind-perf-automation` context showed up with no extra setup. Not logged as a pipeline dependency (unlike git/java/docker/gcloud/kubectl/jmeter/Kind) since it's a local dev convenience with no bearing on reproducibility.
 
 **Docker Desktop's own Kubernetes dashboard note**: it only has visibility into Docker Desktop's *built-in* Kubernetes (Settings → Kubernetes), not Kind clusters — Kind is a fully separate cluster that just happens to run its nodes as Docker containers. Docker Desktop's Containers tab shows the `perf-automation-control-plane` container, but only at the container level, not pod/deployment level.
 
