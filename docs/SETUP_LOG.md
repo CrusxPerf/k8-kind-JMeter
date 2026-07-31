@@ -194,3 +194,21 @@ kubectl wait --for=condition=Complete job/jmeter-master -n jmeter --timeout=120s
 **Verified**: master log showed `Configuring remote engine: jmeter-worker-0.jmeter-worker` / `jmeter-worker-1.jmeter-worker`, both engines started and finished, combined summary `20 in 00:00:05 ... Err: 0 (0.00%)` — 10 requests from each worker against blazedemo.com, all successful. Confirms the master correctly drove both remote workers rather than just running locally.
 
 **Known gap, not yet solved**: the master Job's results `.jtl` lives in an `emptyDir` on the (now-completed) Job pod — `kubectl cp` needs a running container, so it can't be pulled out after the Job finishes. Fine for this step (log output was enough to verify the distributed run), but real results persistence (PVC, or push straight to InfluxDB) is Step 8's concern, not solved here.
+
+---
+
+## Step 6 — Jenkins
+
+**Deployment choice**: ran Jenkins as a Docker container rather than a native Windows install, consistent with how the rest of the stack is built:
+```bash
+docker run -d --name jenkins --network kind -p 8080:8080 -p 50000:50000 -v jenkins_home:/var/jenkins_home jenkins/jenkins:lts
+```
+Attached to the `kind` Docker network (not the default bridge) so Jenkins can reach the Kind cluster's API server directly via its internal container address later, once Step 7 needs to `kubectl apply` from a pipeline — the host-mapped `localhost:<port>` kubeconfig only works from the host itself, not from another container. `jenkins_home` is a named volume so config/jobs survive container restarts.
+
+Retrieved the initial admin password from the container log (`docker logs jenkins`) and handed the unlock/admin-account-creation steps to the user directly — account creation and password entry through a web form aren't something to automate on someone's behalf, even for local tooling.
+
+**Trigger decision: manual only, no webhook, no Poll SCM.** Originally scoped as "connect via webhook," but reconsidered: a real GitHub webhook needs GitHub's servers to reach Jenkins over the public internet, which a `localhost` Jenkins on a laptop can't do without something like `ngrok` — extra moving parts and public exposure of a fresh, lightly-secured Jenkins instance. More importantly, it doesn't fit how this pipeline will actually be used: load tests shouldn't fire on every commit the way unit tests do (expensive, disruptive to whatever's being tested); they get triggered on demand or on a schedule. Landed on **pure manual trigger** — the user clicks "Build Now" when they actually want to run a load test. No `triggers {}` block in the Jenkinsfile at all.
+
+**Repo is private**: confirmed via unauthenticated GitHub API call (`curl https://api.github.com/repos/CrusxPerf/performance-automation-framework` → `404 Not Found`, which is what GitHub returns for private repos to unauthenticated requests, same as a nonexistent repo). This means Jenkins needs a credential just to clone it — a GitHub Personal Access Token (fine-grained, scoped to this repo only, Contents: Read-only), added as a Jenkins "Username with password" credential (password field = the PAT). Token generation and Jenkins credential entry are both user-driven steps (GitHub account action + Jenkins UI form) — not something to do on the user's behalf.
+
+Added `jenkins/Jenkinsfile` — minimal placeholder (`Checkout` + a verification `echo`) to prove the SCM connection and manual trigger work end to end before Step 7 replaces it with the real build → deploy → test → collect pipeline.

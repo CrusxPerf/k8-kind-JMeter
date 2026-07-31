@@ -1,0 +1,23 @@
+// Placeholder pipeline for Step 6 - proves Jenkins can pull this repo and
+// run a manually-triggered build. Step 7 replaces the stages below with the
+// real build -> deploy -> test -> collect results pipeline.
+pipeline {
+    agent any
+
+    // No triggers block on purpose - manual "Build Now" only, no polling,
+    // no webhook. Load tests run when a user decides to run one, not on
+    // every commit.
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        stage('Verify') {
+            steps {
+                echo 'Jenkins is connected to the repo and was triggered manually.'
+            }
+        }
+    }
+}
