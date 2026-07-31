@@ -139,3 +139,17 @@ winget install --id Kubernetes.kind -e
 C:\Users\santo\AppData\Local\Microsoft\WinGet\Packages\Kubernetes.kind_Microsoft.Winget.Source_8wekyb3d8bbwe\kind.exe --version
 ```
 → `kind version 0.32.0`. Confirmed working; bare `kind` will resolve normally once a fresh terminal/session is opened.
+
+### Created the local cluster
+
+Wrote `k8s/kind-cluster-config.yaml` — single control-plane node, cluster name `perf-automation`. Kept to one node for now: the "master/worker" split in Step 5's goal refers to JMeter's own distributed-testing architecture (a JMeter master pod driving JMeter worker pods), which is a pod-scheduling concern, not a K8s-node-count concern — a single-node cluster can schedule multiple pods just fine. Not a portable manifest (Kind-specific), so it lives at the top of `k8s/`, separate from `base/`/`overlays/` which target both local and GKE.
+
+```powershell
+kind create cluster --config k8s\kind-cluster-config.yaml
+```
+
+Node came up `NotReady` for the first ~30s while CNI (kindnet) and CoreDNS finished initializing — expected, not an error. Waited on it explicitly (`kubectl wait --for=condition=Ready node --all --timeout=90s`) rather than assuming success from `kind create cluster` returning 0. Confirmed:
+- `kubectl get nodes` → `perf-automation-control-plane` / `Ready`
+- `kubectl get pods -A` → all `kube-system` pods (`coredns` x2, `etcd`, `kindnet`, `kube-apiserver`, `kube-controller-manager`, `kube-proxy`, `kube-scheduler`) plus `local-path-storage` provisioner all `Running`
+
+Context `kind-perf-automation` is now the active `kubectl` context on this machine.

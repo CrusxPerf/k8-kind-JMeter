@@ -1,0 +1,8 @@
+# Local Kind cluster topology (Kind-specific config, not a portable kubectl
+# manifest — the workload manifests that also target GKE live in base/ and
+# overlays/, not here).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: perf-automation
+nodes:
+  - role: control-plane
