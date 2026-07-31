@@ -21,3 +21,13 @@ RUN apt-get update \
     && curl -fsSL -o /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/v${KIND_VERSION}/kind-linux-amd64" \
     && chmod +x /usr/local/bin/kind \
     && rm -rf /var/lib/apt/lists/*
+
+# The container runs as root (-u root, for docker.sock access) while the
+# jenkins_home volume's files are owned by uid 1000 from earlier runs as the
+# default "jenkins" user. Git's dubious-ownership check then refuses to
+# recognize any repo/cache under jenkins_home as a real git directory - it
+# silently behaves as if no .git exists rather than raising its usual
+# "dubious ownership" error, which surfaces instead as a confusing
+# "fatal: not in a git directory". Trust everything system-wide so this
+# survives container recreation (baked into the image, not runtime state).
+RUN git config --system --add safe.directory '*'

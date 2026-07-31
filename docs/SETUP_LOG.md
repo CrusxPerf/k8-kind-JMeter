@@ -257,3 +257,16 @@ Stages: Checkout → Build JMeter image → Create Kind cluster (+ internal kube
 `post { always { ... } }` is what satisfies "capture all events and exceptions, then tear down" regardless of where the pipeline stopped: collects `kubectl get all`, `kubectl describe job/jmeter-master`, `kubectl logs` from the master and both named workers, and `kubectl get events` (catches K8s-level failures like scheduling/crash issues, not just JMeter's own output) into `logs/*.log`, archives them as Jenkins build artifacts (so they survive after the cluster — and the pods' logs with it — are gone), then deletes the cluster unconditionally.
 
 **Known, intentional gap**: this captures JMeter's stdout (throughput/error-rate summary lines, exceptions) via `kubectl logs`, but not the raw `.jtl` results file — pulling that off a completed Job pod isn't reliable (`kubectl cp` needs a running container), and building a workaround (keep-alive sleep, PVC) isn't worth the fragility here. The real fix is Step 8: JMeter's InfluxDB backend listener pushes results directly over the network as the test runs, sidestepping file extraction from an ephemeral pod entirely. Deferred on purpose, not overlooked.
+
+### Gotcha — git "dubious ownership" masquerading as "not in a git directory"
+
+First real pipeline run failed immediately, before even reaching our own stages, with:
+```
+hudson.plugins.git.GitException: Command "git config remote.origin.url ..." returned status code 128:
+stderr: fatal: not in a git directory
+```
+This happens during Jenkins' own lightweight fetch of the Jenkinsfile content (`GitSCMFileSystem`), which uses a cache directory under `/var/jenkins_home/caches/git-<hash>/`.
+
+Root cause: that cache repo's files were created by uid 1000 (the image's default `jenkins` user) during earlier runs of the *previous* container. The container now runs as root (`-u root`, for docker.sock access — logged above). Modern git refuses to operate on a repository owned by a different user than the one running the command (the "dubious ownership" protection) — but instead of surfacing its usual explicit error message here, it manifested as git behaving as if no `.git` existed at all in a perfectly valid repo. Confirmed by reproducing directly: `git config -f <path>/.git/config remote.origin.url` (reads the file explicitly) worked fine and showed correct content; the same command without `-f`, run with cwd set to that exact directory, failed with the exact same "not in a git directory" error.
+
+Fix: `git config --system --add safe.directory '*'` — added as a `RUN` step in `docker/jenkins/Dockerfile` (not applied ad hoc via `docker exec`, which would only patch the running container's writable layer and be silently lost on the next recreation) so it's baked into the image and survives rebuilds. Rebuilt the image, recreated the container against the same `jenkins_home` volume, confirmed the setting persisted (`docker exec jenkins git config --system --get-all safe.directory` → `*`).
