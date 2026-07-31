@@ -1,0 +1,22 @@
+# JMeter run output
+jmeter/results/*
+!jmeter/results/.gitkeep
+*.jtl
+*.jmeter.log
+
+# Java
+*.class
+target/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Secrets — never commit these
+.env
+*.key
+*credentials*.json
