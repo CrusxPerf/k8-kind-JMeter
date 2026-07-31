@@ -179,11 +179,13 @@ Otherwise pods sit in `ImagePullBackOff` — there's no registry to pull from ei
 
 **Gotcha 3 — JMeter 5.x's RMI link is SSL-secured by default and needs a keystore we don't have.** `jmeter-server` failed immediately: `java.rmi.server.ExportException: ... FileNotFoundException: rmi_keystore.jks`. Fix: `-Jserver.rmi.ssl.disable=true` on **both** worker and master (the master also exports an RMI object for the result-callback link, so it hits the same keystore requirement without the flag). Also caught mid-build: `server.rmi.*` are JMeter's own properties (`-J` prefix), not JVM system properties (`-D`) — only `java.rmi.server.hostname` (the actual `java.rmi` package setting, needed so each worker advertises its real pod IP rather than a default the master can't reach) is a genuine `-D` system property.
 
-Deploy sequence used (documented here since it's not yet wired into a script/pipeline — that's Step 6/7's job):
+Deploy sequence used (documented here since it's not yet wired into a script/pipeline — that's Step 6/7's job; updated in Step 8 to include the InfluxDB service and `__RELEASE__` substitution, see below):
 ```powershell
 kind load docker-image perf-automation/jmeter:5.6.3 --name perf-automation
 kubectl create namespace jmeter --dry-run=client -o yaml | kubectl apply -f -
-kubectl create configmap jmeter-test-plan -n jmeter --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/base/influxdb-external-service.yaml -n jmeter
+sed 's|__RELEASE__|adhoc|' jmeter/tests/basic-test-plan.jmx > rendered-test-plan.jmx
+kubectl create configmap jmeter-test-plan -n jmeter --from-file=basic-test-plan.jmx=rendered-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f k8s/base/jmeter-worker-service.yaml -n jmeter
 kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n jmeter
 kubectl rollout status statefulset/jmeter-worker -n jmeter --timeout=90s
@@ -315,6 +317,41 @@ Fix: a plain `for (int i = 0; i < n; i++) { sh "..." }` instead of `(0..<n).each
 Build #13, `WORKER_COUNT=1` (default): `Finished: SUCCESS`. Every stage ran clean — Checkout, Build JMeter image, Create Kind cluster, Load image into cluster, Deploy JMeter workers (scaled to 1, `rollout status` confirmed), Run load test (`job.batch/jmeter-master condition met`), log collection + `archiveArtifacts`, then `kind delete cluster` succeeded. Archived `master.log` confirmed the actual test ran correctly: `Configuring remote engine: jmeter-worker-0.jmeter-worker` → `10 in 00:00:05 ... Err: 0 (0.00%)`. Cluster confirmed gone afterward (`docker ps` shows no `perf-automation-control-plane`).
 
 Step 7 is done: a single manually-triggered Jenkins build now builds the image, stands up a fresh Kind cluster, runs a distributed JMeter load test at a chosen worker count, captures logs/events as build artifacts, and tears the whole cluster down again — pass or fail.
+
+---
+
+## Step 8 — Visualization: InfluxDB + Grafana
+
+**Deployment location decision (user call): persistent Docker containers, same pattern as Jenkins — not inside the Kind cluster.** The Kind cluster gets deleted entirely after every pipeline run (Step 7's design). If InfluxDB/Grafana lived inside it, every run would wipe all historical results along with the cluster — defeating the entire point of a trend dashboard. Standalone containers on the `kind` Docker network, with named volumes, survive across runs exactly like Jenkins already does.
+
+### InfluxDB version: 1.8, not 2.x
+
+JMeter's built-in Backend Listener (`InfluxdbBackendListenerClient`) writes via InfluxDB's **v1** HTTP API — line protocol POSTed to `/write?db=<name>`. InfluxDB 2.x replaced that with a completely different bucket/org/token model; pointing the stock JMeter listener at a 2.x instance without a compatibility shim just doesn't work. Pinned `influxdb:1.8` in `visualization/docker-compose.yml` for exactly this reason, with `INFLUXDB_DB: jmeter` so the database exists automatically on first startup (verified: `docker exec influxdb influx -execute "SHOW DATABASES"` → `jmeter`).
+
+### `visualization/docker-compose.yml`
+
+First use of Compose in this repo — everything before this was raw `docker run` (Jenkins) or `kubectl apply` (JMeter). Chose Compose here specifically because it's two related, persistent services (InfluxDB + Grafana) that need to come up together with a shared network and volumes; version-controlling that as one file beats accumulating more imperative `docker run` commands that only exist as copy-paste snippets in this log. Left Jenkins itself as-is (not migrated to Compose) — out of scope for "visualization," and no reason to touch a working setup.
+
+Grafana's InfluxDB datasource is auto-provisioned (`visualization/grafana/provisioning/datasources/influxdb.yml`) rather than clicked through the UI — confirmed via `docker logs grafana`: `msg="inserting datasource from configuration" name=InfluxDB-JMeter`. A dashboard-provisioning directory is wired up too (`visualization/grafana/provisioning/dashboards/`), currently empty — the starter dashboard JSON is still to come.
+
+### Gotcha (verified, not just assumed) — pods reaching a container outside the cluster
+
+JMeter pods run inside the Kind node's own pod network (10.244.0.0/16, CNI-managed) — they are **not** themselves containers directly attached to the `kind` Docker network the way Jenkins/InfluxDB/Grafana are, so they can't resolve sibling container names via Docker's embedded DNS the way those containers can resolve each other.
+
+Bridged this with a Kubernetes `ExternalName` Service (`k8s/base/influxdb-external-service.yaml`): `influxdb.jmeter.svc.cluster.local` → CoreDNS returns a CNAME to `influxdb` → that name then resolves through whatever DNS chain the *node container itself* already has working (Docker's embedded DNS for containers on a shared user-defined network). This was genuinely uncertain going in — didn't assume it would work, tested it directly before committing to the approach: spun up a throwaway Kind cluster, ran a debug pod, and confirmed both DNS resolution (`getent hosts influxdb.jmeter.svc.cluster.local`) and an actual HTTP round-trip (`wget http://influxdb.jmeter.svc.cluster.local:8086/ping` → real `HTTP/1.1 204 No Content` from InfluxDB, `X-Influxdb-Version: 1.8.10`) before writing it into the real manifests. Torn down that throwaway cluster afterward.
+
+### JMeter-side wiring: Backend Listener + `RELEASE` build parameter
+
+Added a `BackendListener` element to `jmeter/tests/basic-test-plan.jmx` (`org.apache.jmeter.visualizers.backend.influxdb.InfluxdbBackendListenerClient`), pointed at `http://influxdb.jmeter.svc.cluster.local:8086/write?db=jmeter`, `summaryOnly=false` (per-sampler-label metrics, not just an aggregate, for a useful per-transaction dashboard breakdown), `measurement=jmeter`.
+
+Also added a `RELEASE` Jenkins build parameter (default `adhoc`) at the user's request, so results in InfluxDB can be filtered/compared by release in Grafana. The listener's `application` field — an indexed InfluxDB tag, exactly the right place for a value you want to filter/group by — holds a `__RELEASE__` placeholder in the committed `.jmx`, substituted by the pipeline before the file becomes the `jmeter-test-plan` ConfigMap:
+```groovy
+sh "sed 's|__RELEASE__|${params.RELEASE}|' jmeter/tests/basic-test-plan.jmx > rendered-test-plan.jmx"
+sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=basic-test-plan.jmx=rendered-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
+```
+Used `|` as the `sed` delimiter here, not `/` (already used for the `__REMOTE_HOSTS__` substitution) — a release label containing a slash (a date, `v1.2/rc1`, etc.) would otherwise break `sed`'s own syntax. `RELEASE` also gets folded into `currentBuild.description` alongside the existing pass/fail summary, so which release a run's results belong to is visible without opening the build at all.
+
+Not yet done: the starter Grafana dashboard JSON, and a real end-to-end pipeline run confirming data actually lands in InfluxDB and renders in Grafana (the DNS/connectivity path is verified in isolation, but the full pipeline hasn't run with this wiring yet).
 
 ### High-level result visible in Jenkins itself (no plugin)
 

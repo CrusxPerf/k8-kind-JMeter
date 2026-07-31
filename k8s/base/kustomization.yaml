@@ -5,6 +5,7 @@ namespace: jmeter
 
 resources:
   - namespace.yaml
+  - influxdb-external-service.yaml
   - jmeter-worker-service.yaml
   - jmeter-worker-statefulset.yaml
   - jmeter-master-job.yaml
@@ -14,9 +15,12 @@ resources:
 # reference files outside the kustomization root (k8s/base) for security,
 # and the .jmx lives in jmeter/tests/ at the repo root - copying it into
 # k8s/base would duplicate the source of truth. Instead, create it directly
-# from the committed file before applying this kustomization:
+# from the committed file before applying this kustomization (substituting
+# both __REMOTE_HOSTS__ in jmeter-master-job.yaml and __RELEASE__ in the
+# .jmx itself - see jenkins/Jenkinsfile for how the pipeline does this):
 #
 #   kubectl create namespace jmeter --dry-run=client -o yaml | kubectl apply -f -
+#   sed 's|__RELEASE__|adhoc|' jmeter/tests/basic-test-plan.jmx > /tmp/rendered-test-plan.jmx
 #   kubectl create configmap jmeter-test-plan -n jmeter \
-#     --from-file=jmeter/tests/basic-test-plan.jmx \
+#     --from-file=basic-test-plan.jmx=/tmp/rendered-test-plan.jmx \
 #     --dry-run=client -o yaml | kubectl apply -f -

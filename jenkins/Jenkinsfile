@@ -32,6 +32,7 @@ pipeline {
 
     parameters {
         string(name: 'WORKER_COUNT', defaultValue: '1', description: 'Number of JMeter worker pods to run the load test against')
+        string(name: 'RELEASE', defaultValue: 'adhoc', description: 'Release/version label to tag this run\'s results with in InfluxDB, so Grafana can filter and compare across releases')
     }
 
     environment {
@@ -78,7 +79,14 @@ pipeline {
         stage('Deploy JMeter workers') {
             steps {
                 sh "kubectl create namespace ${NAMESPACE} --dry-run=client -o yaml | kubectl apply -f -"
-                sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=jmeter/tests/basic-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
+                // Lets JMeter pods reach the InfluxDB container that lives
+                // outside this ephemeral cluster - see
+                // k8s/base/influxdb-external-service.yaml for how/why.
+                sh "kubectl apply -f k8s/base/influxdb-external-service.yaml -n ${NAMESPACE}"
+                // '|' delimiter, not '/' - a RELEASE value containing a slash
+                // (e.g. a date or "v1.2/rc1") would otherwise break sed's syntax.
+                sh "sed 's|__RELEASE__|${params.RELEASE}|' jmeter/tests/basic-test-plan.jmx > rendered-test-plan.jmx"
+                sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=basic-test-plan.jmx=rendered-test-plan.jmx --dry-run=client -o yaml | kubectl apply -f -"
                 sh "kubectl apply -f k8s/base/jmeter-worker-service.yaml -n ${NAMESPACE}"
                 sh "kubectl apply -f k8s/base/jmeter-worker-statefulset.yaml -n ${NAMESPACE}"
                 sh "kubectl scale statefulset/jmeter-worker -n ${NAMESPACE} --replicas=${params.WORKER_COUNT}"
@@ -125,8 +133,8 @@ pipeline {
                 // "summary =" line, which already reports the error rate.
                 def summary = parseJMeterSummary(readFile('logs/master.log'))
                 currentBuild.description = summary
-                    ? "${summary.total} requests | ${summary.errCount} failed (${summary.errPct}%) | avg ${summary.avgMs}ms | ${summary.throughput} req/s"
-                    : 'JMeter summary not found - see logs/master.log'
+                    ? "release: ${params.RELEASE} | ${summary.total} requests | ${summary.errCount} failed (${summary.errPct}%) | avg ${summary.avgMs}ms | ${summary.throughput} req/s"
+                    : "release: ${params.RELEASE} | JMeter summary not found - see logs/master.log"
 
                 // Plain for-loop, not (0..<n).each{} - Jenkins' pipeline engine
                 // (CPS) checkpoints state around every `sh` step, and a Groovy

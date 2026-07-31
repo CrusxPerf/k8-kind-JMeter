@@ -1,0 +1,20 @@
+# Lets JMeter pods resolve "influxdb.jmeter.svc.cluster.local" and reach the
+# InfluxDB container that runs outside the Kind cluster entirely (see
+# visualization/docker-compose.yml) - a persistent service, unlike the
+# cluster itself which gets torn down after every pipeline run.
+#
+# Pods can't resolve the InfluxDB container by its Docker container name
+# directly: they run inside the Kind node's own pod network (CNI-managed),
+# not as containers directly attached to the "kind" Docker network, so
+# Docker's embedded DNS isn't available to them the way it is to sibling
+# containers like Jenkins. ExternalName bridges that gap - CoreDNS resolves
+# this name by simply returning "influxdb" as a CNAME, which then follows
+# the same DNS chain the node container itself already resolves correctly
+# (Docker's embedded DNS for containers on a shared user-defined network).
+apiVersion: v1
+kind: Service
+metadata:
+  name: influxdb
+spec:
+  type: ExternalName
+  externalName: influxdb

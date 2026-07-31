@@ -1,0 +1,48 @@
+# Persistent visualization tier - InfluxDB + Grafana, same pattern as the
+# Jenkins container (named volumes, attached to the "kind" Docker network).
+# Deliberately NOT managed by the Jenkins pipeline: the pipeline tears its
+# entire Kind cluster down after every run, but historical results and
+# dashboards need to survive across runs, so these live outside that
+# ephemeral lifecycle - started once, like Jenkins was.
+#
+# InfluxDB is pinned to 1.8, not 2.x: JMeter's built-in Backend Listener
+# (InfluxdbBackendListenerClient) writes via InfluxDB's v1 HTTP API
+# (line protocol against /write?db=...), which InfluxDB 2.x replaced with a
+# different bucket/org model. 1.8 speaks the protocol JMeter actually sends.
+services:
+  influxdb:
+    image: influxdb:1.8
+    container_name: influxdb
+    restart: unless-stopped
+    environment:
+      INFLUXDB_DB: jmeter
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb_data:/var/lib/influxdb
+    networks:
+      - kind
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    networks:
+      - kind
+    depends_on:
+      - influxdb
+
+volumes:
+  influxdb_data:
+  grafana_data:
+
+networks:
+  kind:
+    # Created by Kind itself, not by this compose file - must already exist
+    # (it does, once a Kind cluster has been created at least once).
+    external: true

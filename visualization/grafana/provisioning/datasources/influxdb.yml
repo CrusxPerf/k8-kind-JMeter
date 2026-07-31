@@ -1,0 +1,13 @@
+# Auto-provisions the InfluxDB datasource on Grafana startup - no manual
+# "Add data source" UI step needed. "influxdb" resolves via Docker's
+# embedded DNS since both containers share the "kind" network.
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB-JMeter
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    database: jmeter
+    isDefault: true
+    editable: true
