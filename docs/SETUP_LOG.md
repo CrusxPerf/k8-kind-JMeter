@@ -351,7 +351,27 @@ sh "kubectl create configmap jmeter-test-plan -n ${NAMESPACE} --from-file=basic-
 ```
 Used `|` as the `sed` delimiter here, not `/` (already used for the `__REMOTE_HOSTS__` substitution) — a release label containing a slash (a date, `v1.2/rc1`, etc.) would otherwise break `sed`'s own syntax. `RELEASE` also gets folded into `currentBuild.description` alongside the existing pass/fail summary, so which release a run's results belong to is visible without opening the build at all.
 
-Not yet done: the starter Grafana dashboard JSON, and a real end-to-end pipeline run confirming data actually lands in InfluxDB and renders in Grafana (the DNS/connectivity path is verified in isolation, but the full pipeline hasn't run with this wiring yet).
+### End-to-end run confirmed data actually lands in InfluxDB
+
+Build #16, `RELEASE=v1`: `Finished: SUCCESS`. Confirmed via `docker exec influxdb influx -database jmeter -execute "SHOW MEASUREMENTS"` → `jmeter`, `events` — the Backend Listener really did write data, not just run without erroring.
+
+Inspected the **actual** schema before building any dashboard, rather than guessing from memory:
+```
+docker exec influxdb influx -database jmeter -execute "SHOW FIELD KEYS FROM jmeter"
+docker exec influxdb influx -database jmeter -execute "SHOW TAG KEYS FROM jmeter"
+docker exec influxdb influx -database jmeter -execute "SELECT * FROM jmeter LIMIT 5"
+```
+Measurement `jmeter` — tags: `application` (the `RELEASE` value), `statut` (`all` / `ok` / `ko`), `transaction` (`all`, `internal`, or the sampler label e.g. `GET Home Page`). Fields: `avg`, `count`, `countError`, `min`, `max`, `pct90.0`, `pct95.0`, `pct99.0`, `rb`/`sb` (bytes), plus some internal-only bookkeeping fields (`hit`, `startedT`/`endedT`, `minAT`/`maxAT`/`meanAT`) on rows tagged `transaction=internal` that aren't real request data and should be filtered out of any dashboard query.
+
+### Starter dashboard (`visualization/grafana/provisioning/dashboards/jmeter-load-test-overview.json`)
+
+Built against the verified schema above, not assumed field names. Panels: avg response time, p90/p95/p99 percentiles, throughput (`sum(count)`), error count (`sum(countError)`), a "Failed Transactions %" stat computed as `countError/count` on `transaction='all'` rows, total requests, and a per-transaction average response time breakdown (`GROUP BY "transaction"`, excluding `all`/`internal`). Added an `application` template variable (populated via `SHOW TAG VALUES ... WITH KEY = "application"`) so the whole dashboard can be filtered to a specific `RELEASE` or compare "All" of them at once.
+
+Datasource referenced by name (`"InfluxDB-JMeter"`, matching the provisioned datasource's configured name) rather than by UID — avoids depending on a UID that's generated at runtime and could differ across environments.
+
+Verified provisioning picked it up cleanly: `docker restart grafana` then `docker logs grafana | grep -i dashboard` showed `"finished to provision dashboards"` with no parse/validation error for the new file (Grafana logs those explicitly when a dashboard JSON is malformed — none appeared).
+
+Not yet done: haven't logged into the Grafana UI to visually confirm the panels render correctly (that's the user's step — same reasoning as not touching Jenkins' admin login, account setup and credential entry aren't something to do on someone's behalf).
 
 ### High-level result visible in Jenkins itself (no plugin)
 
