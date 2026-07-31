@@ -119,3 +119,23 @@ docker run --rm -v "$(pwd)/jmeter/tests:/jmeter/tests" ... jmeter -n -t /jmeter/
 failed with `The file /jmeter/C:/Program Files/Git/jmeter/tests/basic-test-plan.jmx doesn't exist`. Cause: MSYS2 (which Git Bash is built on) auto-rewrites any argument that looks like an absolute POSIX path (`/jmeter/...`) into a Windows path *before* handing it to `docker`, even when that path is meant to be interpreted **inside the container**, not on the host. Two ways to avoid it: set `MSYS_NO_PATHCONV=1` for the command, or just run `docker run` from **PowerShell** instead (no path rewriting there). Used PowerShell going forward for any `docker run` invocation with in-container paths as arguments.
 
 Verified end to end: ran the containerized image against the committed `jmeter/tests/basic-test-plan.jmx` (mounted in) writing to `jmeter/results/docker-run-result.jtl` (mounted out). 10/10 requests succeeded, 0 errors — confirms the image can execute committed test plans identically to the local JMeter install.
+
+---
+
+## Step 5 — Local Kubernetes cluster
+
+**Local cluster tool decision: Kind, not Minikube.** Both are fully open source and Kubernetes-org maintained, so that wasn't the deciding factor. Reasons for Kind specifically:
+- Runs nodes as plain Docker containers — no separate VM driver needed, and Docker Desktop is already installed and working.
+- It's the same tooling upstream Kubernetes uses for its own conformance testing, so cluster behavior stays close to a "real" cluster rather than being shaped by Minikube's addon/dashboard/tunnel layer — matters for the goal of writing manifests once and later pointing them at real GKE without surprises.
+- Fast create/teardown (seconds), trivial multi-node config via one YAML file if the master/worker JMeter split ever needs separate simulated nodes.
+
+### Installed Kind via winget
+```powershell
+winget install --id Kubernetes.kind -e
+```
+
+**Gotcha (same pattern as JMeter in Step 1)**: winget reported "Path environment variable modified; restart your shell to use the new value." The active Claude Code session's shell processes don't pick this up mid-session — `kind` doesn't resolve bare until a genuinely new session/terminal is started. Verified the install worked in the meantime via the full path:
+```
+C:\Users\santo\AppData\Local\Microsoft\WinGet\Packages\Kubernetes.kind_Microsoft.Winget.Source_8wekyb3d8bbwe\kind.exe --version
+```
+→ `kind version 0.32.0`. Confirmed working; bare `kind` will resolve normally once a fresh terminal/session is opened.
