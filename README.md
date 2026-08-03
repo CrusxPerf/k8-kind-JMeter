@@ -37,7 +37,7 @@ performance-automation-framework/
 **Prerequisites**: Docker Desktop, `kubectl`, [Kind](https://kind.sigs.k8s.io/), `git`. All manifests/images are built by the pipeline itself — nothing else to install locally.
 
 ```bash
-git clone https://github.com/CrusxPerf/performance-automation-framework.git
+git clone https://github.com/CrusxPerf/k8-kind-JMeter.git
 cd performance-automation-framework
 ```
 
